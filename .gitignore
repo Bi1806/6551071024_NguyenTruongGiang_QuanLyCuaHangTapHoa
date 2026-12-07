@@ -3,22 +3,71 @@
 .vs/
 *.user
 *.suo
+*.rsuser
 *.userosscache
 *.sln.docstates
+*.userprefs
 
-# Build output
-bin/
-obj/
-Debug/
-Release/
+# Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+[Bb]in/
+[Oo]bj/
+x64/
+x86/
+bld/
+out/
+artifacts/
 
 # NuGet
-packages/
+*.nupkg
+*.snupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
 
 # Temporary files
 *.tmp
 *.log
+*.cache
+*.pidb
+*.svclog
+
+# Visual Studio generated files
+Generated\ Files/
+TestResults/
+*.pdb
+*.ilk
+*.meta
+*.coverage
+*.coveragexml
+
+# SQL Server local database files
+*.mdf
+*.ldf
+*.ndf
+
+# Publish files
+publish/
+*.pubxml
+*.publishsettings
+
+# Node.js
+node_modules/
+
+# Python
+__pycache__/
+*.pyc
 
 # Windows
 Thumbs.db
 .DS_Store
+Desktop.ini
+
+# Backup files
+*~
+*.bak
+
+# Local history
+.localhistory/
