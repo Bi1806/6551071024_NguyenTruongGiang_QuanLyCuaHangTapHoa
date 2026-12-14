@@ -3,6 +3,8 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using QuanLyCuaHangTapHoa.Models;
+using QuanLyCuaHangTapHoa.Services;
 
 namespace QuanLyCuaHangTapHoa
 {
@@ -16,10 +18,13 @@ namespace QuanLyCuaHangTapHoa
         private TableLayoutPanel workspace = null!;
         private Panel content = null!;
         private Label lblPageTitle = null!;
-        private readonly Button[] navigationButtons = new Button[6];
+        private readonly Button[] navigationButtons = new Button[7];
+        private readonly StoreService store;
+        private string pendingProductSearch = string.Empty;
 
-        public FrmMain()
+        public FrmMain(StoreService store)
         {
+            this.store = store ?? throw new ArgumentNullException(nameof(store));
             InitializeComponent();
             BuildInterface();
         }
@@ -116,7 +121,7 @@ namespace QuanLyCuaHangTapHoa
             sidebar.Controls.Add(brandDivider);
             sidebar.Controls.Add(new Label { Text = "ĐIỀU HƯỚNG", Font = FontOf(8, FontStyle.Bold), ForeColor = Color.FromArgb(184, 155, 198), Location = new Point(20, 108), AutoSize = true });
 
-            string[] menus = { "⌂   Trang chủ", "▦   Hàng hóa", "⇩   Nhập hàng", "▣   Bán lẻ", "▤   Tồn kho", "⚠   Cảnh báo" };
+            string[] menus = { "⌂   Trang chủ", "▦   Hàng hóa", "⇩   Nhập hàng", "▣   Bán lẻ", "₫   Doanh thu", "▤   Tồn kho", "⚠   Cảnh báo" };
             for (int i = 0; i < menus.Length; i++)
             {
                 string page = menus[i].Substring(4);
@@ -148,11 +153,19 @@ namespace QuanLyCuaHangTapHoa
             lblPageTitle = new Label { Text = "TRANG CHỦ", Font = FontOf(16, FontStyle.Bold), ForeColor = navy, Location = new Point(30, 17), AutoSize = true };
             header.Controls.Add(lblPageTitle);
             TextBox search = new TextBox { PlaceholderText = "⌕  Tìm kiếm nhanh...", Font = FontOf(10), BorderStyle = BorderStyle.FixedSingle, Size = new Size(250, 32), Anchor = AnchorStyles.Top | AnchorStyles.Right, Location = new Point(header.Width - 550, 20) };
+            search.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                pendingProductSearch = search.Text;
+                ShowPage("Hàng hóa");
+            };
             search.Left = header.Width - 550;
             header.Resize += (_, _) => search.Left = header.ClientSize.Width - 550;
             header.Controls.Add(search);
             Button notification = new Button { Text = "♧", Font = FontOf(16), FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(97, 112, 137), Size = new Size(38, 35), Location = new Point(header.Width - 285, 17), Anchor = AnchorStyles.Top | AnchorStyles.Right, Cursor = Cursors.Hand };
             notification.FlatAppearance.BorderSize = 0;
+            notification.Click += (_, _) => ShowPage("Cảnh báo");
             header.Controls.Add(notification);
             header.Controls.Add(new Label { Text = DateTime.Now.ToString("dddd, dd/MM/yyyy"), Font = FontOf(9), ForeColor = Color.FromArgb(117, 130, 151), Anchor = AnchorStyles.Top | AnchorStyles.Right, Location = new Point(header.Width - 235, 48), AutoSize = true });
             header.Controls.Add(new Label { Text = "Nhân viên quản lý", Font = FontOf(9, FontStyle.Bold), ForeColor = navy, Anchor = AnchorStyles.Top | AnchorStyles.Right, Location = new Point(header.Width - 225, 22), AutoSize = true });
@@ -168,17 +181,594 @@ namespace QuanLyCuaHangTapHoa
                 navigationButtons[i].BackColor = active ? primary : navy;
                 navigationButtons[i].ForeColor = active ? Color.White : Color.FromArgb(238, 226, 242);
             }
-            if (page == "Trang chủ") ShowDashboard();
-            else ShowEmptyPage(page);
+            switch (page)
+            {
+                case "Trang chủ": ShowDashboard(); break;
+                case "Hàng hóa": ShowProductsPage(); break;
+                case "Nhập hàng": ShowReceiptPage(); break;
+                case "Bán lẻ": ShowSalesPage(); break;
+                case "Doanh thu": ShowRevenuePage(); break;
+                case "Tồn kho": ShowInventoryPage(); break;
+                case "Cảnh báo": ShowAlertsPage(); break;
+            }
+        }
+
+        private void ShowProductsPage()
+        {
+            TableLayoutPanel page = CreateManagementLayout("Quản lý danh mục và giá hàng hóa.", 3);
+            content.Controls.Add(page);
+
+            Panel toolbar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 8) };
+            TextBox search = new() { PlaceholderText = "Tìm theo mã, tên hoặc nhóm...", Text = pendingProductSearch, Width = 260, Height = 32, Location = new Point(0, 5), Anchor = AnchorStyles.Left | AnchorStyles.Top };
+            pendingProductSearch = string.Empty;
+            toolbar.Controls.Add(search);
+            FlowLayoutPanel actions = new() { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+            Button add = CreateActionButton("＋  Thêm hàng");
+            Button edit = CreateActionButton("Sửa");
+            Button delete = CreateActionButton("Xóa", true);
+            actions.Controls.AddRange([add, edit, delete]);
+            toolbar.Controls.Add(actions);
+            page.Controls.Add(toolbar, 0, 1);
+
+            DataGridView grid = CreateGrid(Array.Empty<string>());
+            AddBoundColumn(grid, "MÃ HÀNG", nameof(Product.Code));
+            AddBoundColumn(grid, "TÊN HÀNG", nameof(Product.Name), 2);
+            AddBoundColumn(grid, "NHÓM", nameof(Product.Category));
+            AddBoundColumn(grid, "ĐVT", nameof(Product.Unit));
+            AddBoundColumn(grid, "GIÁ VỐN", nameof(Product.CostPrice), format: "N0");
+            AddBoundColumn(grid, "GIÁ BÁN", nameof(Product.SellingPrice), format: "N0");
+            AddBoundColumn(grid, "TỒN", nameof(Product.StockQuantity), format: "N2");
+            AddBoundColumn(grid, "NGƯỠNG", nameof(Product.ReorderLevel), format: "N2");
+            page.Controls.Add(grid, 0, 2);
+
+            void RefreshProducts()
+            {
+                grid.DataSource = store.GetProducts(search.Text).ToList();
+            }
+
+            Product? SelectedProduct() => grid.CurrentRow?.DataBoundItem as Product;
+            search.TextChanged += (_, _) => RefreshProducts();
+            add.Click += (_, _) =>
+            {
+                Product? product = ShowProductEditor(null);
+                if (product is null) return;
+                try { store.SaveProduct(product); RefreshProducts(); }
+                catch (Exception exception) { ShowOperationError(exception); }
+            };
+            edit.Click += (_, _) =>
+            {
+                Product? selected = SelectedProduct();
+                if (selected is null) { MessageBox.Show(this, "Hãy chọn hàng hóa cần sửa.", "Hàng hóa", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+                Product? product = ShowProductEditor(selected);
+                if (product is null) return;
+                try { store.SaveProduct(product); RefreshProducts(); }
+                catch (Exception exception) { ShowOperationError(exception); }
+            };
+            delete.Click += (_, _) =>
+            {
+                Product? selected = SelectedProduct();
+                if (selected is null) { MessageBox.Show(this, "Hãy chọn hàng hóa cần xóa.", "Hàng hóa", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+                if (MessageBox.Show(this, $"Xóa hàng hóa ‘{selected.Name}’?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                try { store.DeleteProduct(selected.Id); RefreshProducts(); }
+                catch (Exception exception) { ShowOperationError(exception); }
+            };
+            RefreshProducts();
+        }
+
+        private void ShowReceiptPage()
+        {
+            ShowTransactionPage(InventoryDocumentType.Receipt);
+        }
+
+        private void ShowSalesPage()
+        {
+            ShowTransactionPage(InventoryDocumentType.Sale);
+        }
+
+        private void ShowRevenuePage()
+        {
+            TableLayoutPanel page = CreateManagementLayout("Thống kê doanh thu từ các phiếu bán hàng theo khoảng thời gian.", 4);
+            page.RowStyles[2] = new RowStyle(SizeType.Absolute, 128);
+            page.RowStyles[3] = new RowStyle(SizeType.Percent, 100);
+            content.Controls.Add(page);
+
+            Panel toolbar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 8) };
+            FlowLayoutPanel filters = new()
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Padding = new Padding(0, 3, 0, 0)
+            };
+            DateTime today = DateTime.Today;
+            DateTimePicker fromDate = new()
+            {
+                Format = DateTimePickerFormat.Short,
+                Value = new DateTime(today.Year, today.Month, 1),
+                MaxDate = today,
+                Width = 120,
+                Margin = new Padding(4, 2, 12, 2)
+            };
+            DateTimePicker toDate = new()
+            {
+                Format = DateTimePickerFormat.Short,
+                Value = today,
+                MaxDate = today,
+                Width = 120,
+                Margin = new Padding(4, 2, 12, 2)
+            };
+            Button apply = CreateActionButton("Thống kê");
+            filters.Controls.Add(new Label { Text = "Từ ngày", AutoSize = true, Padding = new Padding(0, 8, 0, 0), Margin = new Padding(0, 2, 0, 2) });
+            filters.Controls.Add(fromDate);
+            filters.Controls.Add(new Label { Text = "Đến ngày", AutoSize = true, Padding = new Padding(0, 8, 0, 0), Margin = new Padding(0, 2, 0, 2) });
+            filters.Controls.Add(toDate);
+            filters.Controls.Add(apply);
+            toolbar.Controls.Add(filters);
+            page.Controls.Add(toolbar, 0, 1);
+
+            TableLayoutPanel summaryCards = new()
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 3,
+                RowCount = 1,
+                Padding = new Padding(0, 3, 0, 8),
+                Margin = Padding.Empty
+            };
+            for (int i = 0; i < 3; i++)
+                summaryCards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.333f));
+            summaryCards.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            page.Controls.Add(summaryCards, 0, 2);
+
+            Panel tableArea = new() { Dock = DockStyle.Fill, BackColor = Color.White };
+            DataGridView grid = CreateGrid(Array.Empty<string>());
+            AddBoundColumn(grid, "NGÀY", nameof(DailyRevenue.Date), format: "dd/MM/yyyy");
+            AddBoundColumn(grid, "SỐ ĐƠN", nameof(DailyRevenue.SaleCount), format: "N0");
+            AddBoundColumn(grid, "DOANH THU", nameof(DailyRevenue.TotalRevenue), format: "N0");
+            Label emptyState = CreateGridEmptyState("Chưa có đơn bán", "Không có doanh thu trong khoảng thời gian đã chọn.");
+            tableArea.Controls.Add(grid);
+            tableArea.Controls.Add(emptyState);
+            page.Controls.Add(tableArea, 0, 3);
+
+            void RefreshReport()
+            {
+                try
+                {
+                    RevenueStatistics report = store.GetRevenueStatistics(fromDate.Value, toDate.Value);
+                    string period = $"{report.FromDate:dd/MM/yyyy} - {report.ToDate:dd/MM/yyyy}";
+                    summaryCards.Controls.Clear();
+                    summaryCards.Controls.Add(CreateCard("TỔNG DOANH THU", $"{report.TotalRevenue:N0} ₫", period, Color.FromArgb(67, 151, 105), "₫", Color.FromArgb(240, 248, 242)), 0, 0);
+                    summaryCards.Controls.Add(CreateCard("SỐ ĐƠN BÁN", report.SaleCount.ToString("N0"), "Trong khoảng thời gian", primary, "▣", Color.FromArgb(245, 240, 250)), 1, 0);
+                    summaryCards.Controls.Add(CreateCard("TRUNG BÌNH / ĐƠN", $"{report.AverageSale:N0} ₫", "Giá trị mỗi phiếu bán", Color.FromArgb(218, 145, 52), "∑", Color.FromArgb(253, 247, 237)), 2, 0);
+                    grid.DataSource = report.DailyTotals.ToList();
+                    grid.Visible = report.DailyTotals.Count > 0;
+                    emptyState.Visible = report.DailyTotals.Count == 0;
+                    if (emptyState.Visible)
+                        emptyState.BringToFront();
+                }
+                catch (Exception exception)
+                {
+                    ShowOperationError(exception);
+                }
+            }
+
+            apply.Click += (_, _) => RefreshReport();
+            RefreshReport();
+        }
+
+        private void ShowInventoryPage()
+        {
+            TableLayoutPanel page = CreateManagementLayout("Theo dõi số lượng, giá trị và ngưỡng tồn tối thiểu.", 3);
+            content.Controls.Add(page);
+            Panel toolbar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 8) };
+            TextBox search = new() { PlaceholderText = "Tìm theo mã, tên hoặc nhóm...", Width = 260, Location = new Point(0, 5), Anchor = AnchorStyles.Left | AnchorStyles.Top };
+            toolbar.Controls.Add(search);
+            FlowLayoutPanel actions = new() { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+            Button receive = CreateActionButton("＋  Nhập hàng");
+            Button adjust = CreateActionButton("Điều chỉnh tồn", true);
+            actions.Controls.AddRange([receive, adjust]);
+            toolbar.Controls.Add(actions);
+            page.Controls.Add(toolbar, 0, 1);
+
+            DataGridView grid = CreateGrid(Array.Empty<string>());
+            AddBoundColumn(grid, "MÃ HÀNG", nameof(Product.Code));
+            AddBoundColumn(grid, "TÊN HÀNG", nameof(Product.Name), 2);
+            AddBoundColumn(grid, "NHÓM", nameof(Product.Category));
+            AddBoundColumn(grid, "ĐVT", nameof(Product.Unit));
+            AddBoundColumn(grid, "SỐ LƯỢNG TỒN", nameof(Product.StockQuantity), format: "N2");
+            AddBoundColumn(grid, "GIÁ VỐN", nameof(Product.CostPrice), format: "N0");
+            AddBoundColumn(grid, "GIÁ TRỊ TỒN", nameof(Product.StockQuantity), format: "N0", columnName: "StockValue");
+            AddBoundColumn(grid, "NGƯỠNG", nameof(Product.ReorderLevel), format: "N2");
+            grid.CellFormatting += (_, e) =>
+            {
+                if (e.RowIndex < 0 || grid.Rows[e.RowIndex].DataBoundItem is not Product product) return;
+                if (grid.Columns[e.ColumnIndex].Name == "StockValue")
+                {
+                    e.Value = (product.StockQuantity * product.CostPrice).ToString("N0");
+                    e.FormattingApplied = true;
+                }
+            };
+            page.Controls.Add(grid, 0, 2);
+
+            void RefreshInventory() => grid.DataSource = store.GetProducts(search.Text).ToList();
+            search.TextChanged += (_, _) => RefreshInventory();
+            receive.Click += (_, _) => ShowPage("Nhập hàng");
+            adjust.Click += (_, _) =>
+            {
+                if (grid.CurrentRow?.DataBoundItem is not Product selected)
+                {
+                    MessageBox.Show(this, "Hãy chọn hàng hóa cần điều chỉnh.", "Tồn kho", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                (decimal quantityChange, string note)? adjustment = ShowStockAdjustmentEditor(selected);
+                if (adjustment is null) return;
+                try
+                {
+                    store.AdjustStock(selected.Id, adjustment.Value.quantityChange, adjustment.Value.note);
+                    RefreshInventory();
+                }
+                catch (Exception exception) { ShowOperationError(exception); }
+            };
+            RefreshInventory();
+        }
+
+        private (decimal quantityChange, string note)? ShowStockAdjustmentEditor(Product product)
+        {
+            using Form dialog = new()
+            {
+                Text = $"Điều chỉnh tồn - {product.Name}",
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(420, 230),
+                MinimizeBox = false,
+                MaximizeBox = false,
+                ShowInTaskbar = false,
+                Font = FontOf(9)
+            };
+            TableLayoutPanel fields = new() { Dock = DockStyle.Top, Height = 165, Padding = new Padding(18, 12, 18, 4), ColumnCount = 2, RowCount = 3 };
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115));
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 3; i++) fields.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
+            ComboBox direction = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+            direction.Items.AddRange(["Tăng tồn", "Giảm tồn"]);
+            direction.SelectedIndex = 0;
+            NumericUpDown amount = CreateQuantityInput(1);
+            TextBox note = new() { Dock = DockStyle.Fill, Text = "Kiểm kê" };
+            string[] labels = ["Thao tác", "Số lượng", "Ghi chú"];
+            Control[] inputs = [direction, amount, note];
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                fields.Controls.Add(new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, i);
+                fields.Controls.Add(inputs[i], 1, i);
+            }
+            dialog.Controls.Add(fields);
+            FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 56, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(12) };
+            Button save = CreateActionButton("Lưu điều chỉnh"); save.DialogResult = DialogResult.OK;
+            Button cancel = CreateActionButton("Hủy", true); cancel.DialogResult = DialogResult.Cancel;
+            buttons.Controls.Add(save); buttons.Controls.Add(cancel);
+            dialog.Controls.Add(buttons);
+            dialog.AcceptButton = save;
+            dialog.CancelButton = cancel;
+            if (dialog.ShowDialog(this) != DialogResult.OK) return null;
+            decimal change = direction.SelectedIndex == 0 ? amount.Value : -amount.Value;
+            return (change, note.Text);
+        }
+
+        private void ShowAlertsPage()
+        {
+            TableLayoutPanel page = CreateManagementLayout("Các mặt hàng cần nhập thêm hoặc kiểm tra ngay.", 3);
+            content.Controls.Add(page);
+            Panel toolbar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 8) };
+            Label summary = new() { Dock = DockStyle.Left, AutoSize = true, Font = FontOf(10, FontStyle.Bold), ForeColor = navy, TextAlign = ContentAlignment.MiddleLeft };
+            Button receive = CreateActionButton("＋  Lập phiếu nhập");
+            receive.Dock = DockStyle.Right;
+            toolbar.Controls.Add(summary);
+            toolbar.Controls.Add(receive);
+            page.Controls.Add(toolbar, 0, 1);
+
+            DataGridView grid = CreateGrid(Array.Empty<string>());
+            AddBoundColumn(grid, "TRẠNG THÁI", "Status");
+            AddBoundColumn(grid, "MÃ HÀNG", nameof(Product.Code));
+            AddBoundColumn(grid, "TÊN HÀNG", nameof(Product.Name), 2);
+            AddBoundColumn(grid, "NHÓM", nameof(Product.Category));
+            AddBoundColumn(grid, "ĐVT", nameof(Product.Unit));
+            AddBoundColumn(grid, "TỒN HIỆN TẠI", nameof(Product.StockQuantity), format: "N2");
+            AddBoundColumn(grid, "NGƯỠNG CẢNH BÁO", nameof(Product.ReorderLevel), format: "N2");
+            AddBoundColumn(grid, "GIÁ TRỊ TỒN", "StockValue", format: "N0");
+            page.Controls.Add(grid, 0, 2);
+
+            List<Product> lowStock = store.GetProducts().Where(product => product.StockQuantity <= product.ReorderLevel).ToList();
+            summary.Text = $"{lowStock.Count} mặt hàng cần theo dõi   •   {lowStock.Count(product => product.StockQuantity == 0)} đã hết hàng";
+            grid.DataSource = lowStock.Select(product => new
+            {
+                Status = product.StockQuantity == 0 ? "HẾT HÀNG" : "SẮP HẾT",
+                product.Code,
+                product.Name,
+                product.Category,
+                product.Unit,
+                product.StockQuantity,
+                product.ReorderLevel,
+                StockValue = product.StockQuantity * product.CostPrice
+            }).ToList();
+            receive.Click += (_, _) => ShowPage("Nhập hàng");
+            grid.CellFormatting += (_, e) =>
+            {
+                if (e.RowIndex >= 0 && grid.Columns[e.ColumnIndex].Name == "Status")
+                {
+                    e.CellStyle.ForeColor = Equals(e.Value, "HẾT HÀNG") ? Color.FromArgb(190, 65, 70) : Color.FromArgb(198, 129, 35);
+                    e.CellStyle.Font = FontOf(8, FontStyle.Bold);
+                }
+            };
+        }
+
+        private void ShowTransactionPage(InventoryDocumentType type)
+        {
+            bool isReceipt = type == InventoryDocumentType.Receipt;
+            string title = isReceipt ? "Lập phiếu nhập hàng và cập nhật tồn kho." : "Tạo đơn bán lẻ và tự động trừ tồn kho.";
+            TableLayoutPanel page = CreateManagementLayout(title, 5);
+            page.RowStyles[2] = new RowStyle(SizeType.Percent, 48);
+            page.RowStyles[3] = new RowStyle(SizeType.Absolute, 48);
+            page.RowStyles[4] = new RowStyle(SizeType.Percent, 52);
+            content.Controls.Add(page);
+
+            List<InventoryDocumentLine> cart = [];
+            Panel itemToolbar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 5) };
+            FlowLayoutPanel itemControls = new() { Dock = DockStyle.Fill, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, AutoScroll = true, Padding = new Padding(0, 4, 0, 0) };
+            ComboBox products = new() { Width = 260, DropDownStyle = ComboBoxStyle.DropDownList, Font = FontOf(9), Margin = new Padding(0, 2, 8, 2), DisplayMember = nameof(Product.Name), FormattingEnabled = true };
+            products.Format += (_, e) =>
+            {
+                if (e.ListItem is Product product)
+                    e.Value = $"{product.Code} - {product.Name}";
+            };
+            NumericUpDown quantity = CreateQuantityInput(1);
+            quantity.Width = 105;
+            quantity.Margin = new Padding(0, 2, 8, 2);
+            NumericUpDown unitPrice = CreateMoneyInput(0);
+            unitPrice.Width = 135;
+            unitPrice.Margin = new Padding(0, 2, 8, 2);
+            Button addLine = CreateActionButton("＋  Thêm vào phiếu");
+            Button removeLine = CreateActionButton("Bỏ dòng", true);
+            itemControls.Controls.AddRange([products, quantity, unitPrice, addLine, removeLine]);
+            itemToolbar.Controls.Add(itemControls);
+            page.Controls.Add(itemToolbar, 0, 1);
+
+            DataGridView cartGrid = CreateGrid(Array.Empty<string>());
+            AddBoundColumn(cartGrid, "MÃ HÀNG", nameof(InventoryDocumentLine.ProductCode));
+            AddBoundColumn(cartGrid, "TÊN HÀNG", nameof(InventoryDocumentLine.ProductName), 2);
+            AddBoundColumn(cartGrid, "ĐVT", nameof(InventoryDocumentLine.Unit));
+            AddBoundColumn(cartGrid, "SỐ LƯỢNG", nameof(InventoryDocumentLine.Quantity), format: "N2");
+            AddBoundColumn(cartGrid, isReceipt ? "GIÁ NHẬP" : "ĐƠN GIÁ", nameof(InventoryDocumentLine.UnitPrice), format: "N0");
+            AddBoundColumn(cartGrid, "THÀNH TIỀN", nameof(InventoryDocumentLine.LineTotal), format: "N0");
+            page.Controls.Add(cartGrid, 0, 2);
+
+            Panel completeBar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4) };
+            TextBox note = new() { PlaceholderText = "Ghi chú (không bắt buộc)", Width = 280, Location = new Point(0, 8), Anchor = AnchorStyles.Left | AnchorStyles.Top };
+            Label total = new() { Text = "Tổng: 0", Font = FontOf(11, FontStyle.Bold), ForeColor = navy, AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            Button complete = CreateActionButton(isReceipt ? "Lưu phiếu nhập" : "Hoàn tất bán hàng");
+            complete.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            completeBar.Controls.Add(note);
+            completeBar.Controls.Add(total);
+            completeBar.Controls.Add(complete);
+            void LayoutCompleteBar()
+            {
+                complete.Left = completeBar.ClientSize.Width - complete.Width;
+                total.Left = complete.Left - total.Width - 18;
+            }
+            completeBar.Resize += (_, _) => LayoutCompleteBar();
+            complete.SizeChanged += (_, _) => LayoutCompleteBar();
+            page.Controls.Add(completeBar, 0, 3);
+
+            DataGridView history = CreateGrid(Array.Empty<string>());
+            AddBoundColumn(history, "MÃ PHIẾU", "Code");
+            AddBoundColumn(history, "THỜI GIAN", "CreatedAt", format: "dd/MM/yyyy HH:mm");
+            AddBoundColumn(history, "SỐ MẶT HÀNG", "ItemCount");
+            AddBoundColumn(history, "TỔNG TIỀN", "TotalAmount", format: "N0");
+            AddBoundColumn(history, "GHI CHÚ", "Note", 2);
+            page.Controls.Add(history, 0, 4);
+
+            void RefreshProducts()
+            {
+                Guid? selectedId = (products.SelectedItem as Product)?.Id;
+                List<Product> available = store.GetProducts().Where(product => isReceipt || product.StockQuantity > 0).ToList();
+                products.DataSource = null;
+                products.DataSource = available;
+                if (selectedId.HasValue)
+                    products.SelectedItem = available.FirstOrDefault(product => product.Id == selectedId.Value);
+                UpdateUnitPrice();
+            }
+
+            void RefreshDocuments()
+            {
+                history.DataSource = store.GetDocuments(type).Select(document => new
+                {
+                    document.Code,
+                    document.CreatedAt,
+                    ItemCount = document.Lines.Count,
+                    document.TotalAmount,
+                    document.Note
+                }).ToList();
+            }
+
+            void RefreshCart()
+            {
+                cartGrid.DataSource = null;
+                cartGrid.DataSource = cart.ToList();
+                total.Text = $"Tổng: {cart.Sum(line => line.LineTotal):N0}";
+                LayoutCompleteBar();
+            }
+
+            void UpdateUnitPrice()
+            {
+                if (products.SelectedItem is Product selected)
+                    unitPrice.Value = Math.Clamp(isReceipt ? selected.CostPrice : selected.SellingPrice, 0, 1_000_000_000);
+            }
+
+            products.SelectedIndexChanged += (_, _) => UpdateUnitPrice();
+            addLine.Click += (_, _) =>
+            {
+                if (products.SelectedItem is not Product selected) { MessageBox.Show(this, "Hãy tạo hàng hóa trước khi lập phiếu.", "Thông tin", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+                cart.Add(new InventoryDocumentLine
+                {
+                    ProductId = selected.Id,
+                    ProductCode = selected.Code,
+                    ProductName = selected.Name,
+                    Unit = selected.Unit,
+                    Quantity = quantity.Value,
+                    UnitPrice = unitPrice.Value
+                });
+                RefreshCart();
+            };
+            removeLine.Click += (_, _) =>
+            {
+                if (cartGrid.CurrentRow?.DataBoundItem is not InventoryDocumentLine selected) return;
+                cart.Remove(selected);
+                RefreshCart();
+            };
+            complete.Click += (_, _) =>
+            {
+                try
+                {
+                    InventoryDocument document = isReceipt ? store.ReceiveStock(cart, note.Text) : store.Sell(cart, note.Text);
+                    cart.Clear();
+                    note.Clear();
+                    RefreshCart();
+                    RefreshProducts();
+                    RefreshDocuments();
+                    MessageBox.Show(this, $"Đã lưu phiếu {document.Code}.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception exception) { ShowOperationError(exception); }
+            };
+
+            RefreshProducts();
+            RefreshCart();
+            RefreshDocuments();
+        }
+
+        private TableLayoutPanel CreateManagementLayout(string subtitle, int rows)
+        {
+            TableLayoutPanel layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = rows, Margin = Padding.Empty, Padding = Padding.Empty };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            for (int i = 2; i < rows; i++) layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(new Label { Text = subtitle, Font = FontOf(9), ForeColor = Color.FromArgb(119, 133, 157), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+            return layout;
+        }
+
+        private Button CreateActionButton(string text, bool destructive = false)
+        {
+            Button button = new()
+            {
+                Text = text,
+                AutoSize = true,
+                Height = 34,
+                Margin = new Padding(5, 2, 0, 2),
+                Padding = new Padding(10, 0, 10, 0),
+                BackColor = destructive ? Color.FromArgb(252, 242, 242) : primary,
+                ForeColor = destructive ? Color.FromArgb(190, 65, 70) : Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = FontOf(9, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            button.FlatAppearance.BorderSize = 0;
+            return button;
+        }
+
+        private static void AddBoundColumn(DataGridView grid, string header, string property, float fillWeight = 1, string? format = null, string? columnName = null)
+        {
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = header,
+                Name = columnName ?? property,
+                DataPropertyName = property,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+                FillWeight = fillWeight,
+                DefaultCellStyle = { Format = format ?? string.Empty }
+            });
+        }
+
+        private Product? ShowProductEditor(Product? product)
+        {
+            using Form dialog = new()
+            {
+                Text = product is null ? "Thêm hàng hóa" : "Sửa hàng hóa",
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(440, 390),
+                MinimizeBox = false,
+                MaximizeBox = false,
+                ShowInTaskbar = false,
+                Font = FontOf(9)
+            };
+            TableLayoutPanel fields = new() { Dock = DockStyle.Top, Height = 320, Padding = new Padding(18, 12, 18, 4), ColumnCount = 2, RowCount = 7 };
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int row = 0; row < 7; row++) fields.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 7));
+            TextBox code = new() { Text = product?.Code ?? string.Empty, Dock = DockStyle.Fill };
+            TextBox name = new() { Text = product?.Name ?? string.Empty, Dock = DockStyle.Fill };
+            TextBox category = new() { Text = product?.Category ?? "Chung", Dock = DockStyle.Fill };
+            TextBox unit = new() { Text = product?.Unit ?? "Cái", Dock = DockStyle.Fill };
+            NumericUpDown cost = CreateMoneyInput(product?.CostPrice ?? 0);
+            NumericUpDown selling = CreateMoneyInput(product?.SellingPrice ?? 0);
+            NumericUpDown reorder = CreateQuantityInput(product?.ReorderLevel ?? 5);
+            Control[] inputs = [code, name, category, unit, cost, selling, reorder];
+            string[] labels = ["Mã hàng", "Tên hàng", "Nhóm hàng", "Đơn vị tính", "Giá vốn", "Giá bán", "Ngưỡng cảnh báo"];
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                fields.Controls.Add(new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, i);
+                fields.Controls.Add(inputs[i], 1, i);
+            }
+            dialog.Controls.Add(fields);
+            FlowLayoutPanel buttons = new() { Dock = DockStyle.Bottom, Height = 56, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(12) };
+            Button save = CreateActionButton("Lưu"); save.DialogResult = DialogResult.OK;
+            Button cancel = CreateActionButton("Hủy", true); cancel.DialogResult = DialogResult.Cancel;
+            buttons.Controls.Add(save); buttons.Controls.Add(cancel);
+            dialog.Controls.Add(buttons);
+            dialog.AcceptButton = save;
+            dialog.CancelButton = cancel;
+            if (dialog.ShowDialog(this) != DialogResult.OK) return null;
+
+            return new Product
+            {
+                Id = product?.Id ?? Guid.NewGuid(),
+                Code = code.Text,
+                Name = name.Text,
+                Category = category.Text,
+                Unit = unit.Text,
+                CostPrice = cost.Value,
+                SellingPrice = selling.Value,
+                ReorderLevel = reorder.Value,
+                StockQuantity = product?.StockQuantity ?? 0
+            };
+        }
+
+        private static NumericUpDown CreateMoneyInput(decimal value)
+        {
+            return new NumericUpDown { Dock = DockStyle.Fill, Minimum = 0, Maximum = 1_000_000_000, DecimalPlaces = 0, ThousandsSeparator = true, Value = Math.Clamp(value, 0, 1_000_000_000) };
+        }
+
+        private static NumericUpDown CreateQuantityInput(decimal value)
+        {
+            return new NumericUpDown { Dock = DockStyle.Fill, Minimum = 0, Maximum = 1_000_000, DecimalPlaces = 2, ThousandsSeparator = true, Value = Math.Clamp(value, 0, 1_000_000) };
+        }
+
+        private void ShowOperationError(Exception exception)
+        {
+            MessageBox.Show(this, exception.Message, "Không thể hoàn tất thao tác", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void ShowDashboard()
         {
+            IReadOnlyList<Product> products = store.GetProducts();
+            IReadOnlyList<InventoryDocument> documents = store.GetDocuments();
+            int outOfStock = products.Count(product => product.StockQuantity == 0);
+            int lowStock = products.Count(product => product.StockQuantity > 0 && product.StockQuantity <= product.ReorderLevel);
+
             TableLayoutPanel dashboard = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty, Padding = Padding.Empty };
             dashboard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
             dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 128));
-            dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 218));
+            dashboard.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));
             dashboard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             content.Controls.Add(dashboard);
 
@@ -192,10 +782,10 @@ namespace QuanLyCuaHangTapHoa
 
             TableLayoutPanel cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Padding = new Padding(0, 3, 0, 8), Margin = Padding.Empty };
             for (int i = 0; i < 4; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            cards.Controls.Add(CreateCard("TỔNG SẢN PHẨM", "—", "Chưa có dữ liệu kho", primary, "▣", Color.FromArgb(245, 240, 250)), 0, 0);
-            cards.Controls.Add(CreateCard("GIÁ TRỊ TỒN KHO", "—", "Tính theo giá vốn", Color.FromArgb(67, 151, 105), "▤", Color.FromArgb(240, 248, 242)), 1, 0);
-            cards.Controls.Add(CreateCard("SẮP HẾT HÀNG", "—", "Cần kiểm tra nhập hàng", Color.FromArgb(218, 145, 52), "▲", Color.FromArgb(253, 247, 237)), 2, 0);
-            cards.Controls.Add(CreateCard("HẾT HÀNG", "—", "Sản phẩm tồn bằng 0", Color.FromArgb(207, 87, 91), "⊘", Color.FromArgb(252, 242, 242)), 3, 0);
+            cards.Controls.Add(CreateCard("TỔNG SẢN PHẨM", products.Count.ToString("N0"), "Mặt hàng đang quản lý", primary, "▣", Color.FromArgb(245, 240, 250)), 0, 0);
+            cards.Controls.Add(CreateCard("GIÁ TRỊ TỒN KHO", $"{store.GetInventoryValue():N0} ₫", "Tính theo giá vốn", Color.FromArgb(67, 151, 105), "▤", Color.FromArgb(240, 248, 242)), 1, 0);
+            cards.Controls.Add(CreateCard("SẮP HẾT HÀNG", lowStock.ToString("N0"), "Cần kiểm tra nhập hàng", Color.FromArgb(218, 145, 52), "▲", Color.FromArgb(253, 247, 237)), 2, 0);
+            cards.Controls.Add(CreateCard("HẾT HÀNG", outOfStock.ToString("N0"), "Sản phẩm tồn bằng 0", Color.FromArgb(207, 87, 91), "⊘", Color.FromArgb(252, 242, 242)), 3, 0);
             dashboard.Controls.Add(cards, 0, 1);
 
             TableLayoutPanel middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 4, 0, 8), Margin = Padding.Empty };
@@ -206,11 +796,32 @@ namespace QuanLyCuaHangTapHoa
             dashboard.Controls.Add(middle, 0, 2);
 
             TableLayoutPanel bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 4, 0, 0), Margin = Padding.Empty };
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 31));
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 39));
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-            bottom.Controls.Add(CreateDataSection("HÀNG HÓA BÁN CHẠY", "Xem danh sách", new[] { "SẢN PHẨM", "MÃ", "ĐÃ BÁN" }, "Chưa có dữ liệu bán hàng", "Sản phẩm bán chạy sẽ hiển thị tại đây."), 0, 0);
-            bottom.Controls.Add(CreateDataSection("HOẠT ĐỘNG GẦN ĐÂY", "Xem tất cả", new[] { "GIAO DỊCH", "THỜI GIAN", "TRẠNG THÁI" }, "Chưa có giao dịch", "Phiếu nhập và đơn bán gần nhất sẽ hiển thị tại đây."), 1, 0);
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26));
+            string[][] bestSellers = documents
+                .Where(document => document.Type == InventoryDocumentType.Sale)
+                .SelectMany(document => document.Lines)
+                .GroupBy(line => new { line.ProductName, line.ProductCode })
+                .OrderByDescending(group => group.Sum(line => line.Quantity))
+                .Take(5)
+                .Select(group => new[] { group.Key.ProductName, group.Key.ProductCode, group.Sum(line => line.Quantity).ToString("N2") })
+                .ToArray();
+            string[][] recentActivity = documents.Take(5)
+                .Select(document => new[]
+                {
+                    document.Code,
+                    document.CreatedAt.ToString("HH:mm dd/MM"),
+                    document.Type switch
+                    {
+                        InventoryDocumentType.Receipt => "Đã nhập",
+                        InventoryDocumentType.Sale => "Đã bán",
+                        _ => "Điều chỉnh"
+                    }
+                })
+                .ToArray();
+            bottom.Controls.Add(CreateDataSection("HÀNG HÓA BÁN CHẠY", "Xem danh sách", new[] { "SẢN PHẨM", "MÃ", "ĐÃ BÁN" }, "Chưa có dữ liệu bán hàng", "Sản phẩm bán chạy sẽ hiển thị tại đây.", bestSellers, "Hàng hóa"), 0, 0);
+            bottom.Controls.Add(CreateDataSection("HOẠT ĐỘNG GẦN ĐÂY", "Xem tất cả", new[] { "GIAO DỊCH", "THỜI GIAN", "TRẠNG THÁI" }, "Chưa có giao dịch", "Phiếu nhập và đơn bán gần nhất sẽ hiển thị tại đây.", recentActivity, "Bán lẻ"), 1, 0);
             bottom.Controls.Add(CreateStockHealthPanel(), 2, 0);
             dashboard.Controls.Add(bottom, 0, 3);
         }
@@ -309,30 +920,38 @@ namespace QuanLyCuaHangTapHoa
 
         private RoundedPanel CreateAlertsPanel()
         {
+            IReadOnlyList<Product> products = store.GetProducts();
+            int lowStock = products.Count(product => product.StockQuantity > 0 && product.StockQuantity <= product.ReorderLevel);
+            int outOfStock = products.Count(product => product.StockQuantity == 0);
+            int todayDocuments = store.GetDocuments().Count(document => document.CreatedAt.Date == DateTime.Today);
             RoundedPanel panel = CreateDashboardPanel();
             TableLayoutPanel layout = CreatePanelLayout(4);
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             for (int i = 0; i < 3; i++) layout.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
             layout.Controls.Add(CreatePanelHeading("CẢNH BÁO & CÔNG VIỆC", "Các mục cần theo dõi", "♧"), 0, 0);
-            layout.Controls.Add(CreateAlertRow("Hàng sắp hết", "Chưa có dữ liệu tồn kho", "!", Color.FromArgb(253, 247, 237), Color.FromArgb(211, 139, 43), "Tồn kho"), 0, 1);
-            layout.Controls.Add(CreateAlertRow("Hàng đã hết", "Chưa có dữ liệu tồn kho", "●", Color.FromArgb(252, 242, 242), Color.FromArgb(202, 83, 87), "Cảnh báo"), 0, 2);
-            layout.Controls.Add(CreateAlertRow("Phiếu chờ xử lý", "Chưa có dữ liệu phiếu nhập", "◷", Color.FromArgb(242, 246, 252), Color.FromArgb(89, 125, 177), "Nhập hàng"), 0, 3);
+            layout.Controls.Add(CreateAlertRow("Hàng sắp hết", $"{lowStock} mặt hàng dưới ngưỡng cảnh báo", "!", Color.FromArgb(253, 247, 237), Color.FromArgb(211, 139, 43), "Cảnh báo"), 0, 1);
+            layout.Controls.Add(CreateAlertRow("Hàng đã hết", $"{outOfStock} mặt hàng cần nhập thêm", "●", Color.FromArgb(252, 242, 242), Color.FromArgb(202, 83, 87), "Cảnh báo"), 0, 2);
+            layout.Controls.Add(CreateAlertRow("Giao dịch hôm nay", $"{todayDocuments} phiếu nhập, bán hoặc điều chỉnh", "◷", Color.FromArgb(242, 246, 252), Color.FromArgb(89, 125, 177), "Nhập hàng"), 0, 3);
             panel.Controls.Add(layout);
             return panel;
         }
 
         private RoundedPanel CreateStockHealthPanel()
         {
+            IReadOnlyList<Product> products = store.GetProducts();
+            int outOfStock = products.Count(product => product.StockQuantity == 0);
+            int lowStock = products.Count(product => product.StockQuantity > 0 && product.StockQuantity <= product.ReorderLevel);
+            int healthy = products.Count - lowStock - outOfStock;
             RoundedPanel panel = CreateDashboardPanel();
             TableLayoutPanel layout = CreatePanelLayout(5);
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             for (int i = 0; i < 3; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(CreatePanelHeading("TÌNH TRẠNG KHO", "Tổng quan phân loại", "▥"), 0, 0);
-            layout.Controls.Add(CreateHealthRow("Tồn kho ổn định", Color.FromArgb(74, 166, 105)), 0, 1);
-            layout.Controls.Add(CreateHealthRow("Sắp hết hàng", Color.FromArgb(231, 153, 55)), 0, 2);
-            layout.Controls.Add(CreateHealthRow("Đã hết hàng", Color.FromArgb(210, 87, 91)), 0, 3);
-            layout.Controls.Add(new Label { Text = "Tỷ lệ sẽ hiển thị khi có dữ liệu kho.", Font = FontOf(8), ForeColor = Color.FromArgb(143, 143, 151), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft }, 0, 4);
+            layout.Controls.Add(CreateHealthRow("Tồn kho ổn định", Color.FromArgb(74, 166, 105), healthy, products.Count), 0, 1);
+            layout.Controls.Add(CreateHealthRow("Sắp hết hàng", Color.FromArgb(231, 153, 55), lowStock, products.Count), 0, 2);
+            layout.Controls.Add(CreateHealthRow("Đã hết hàng", Color.FromArgb(210, 87, 91), outOfStock, products.Count), 0, 3);
+            layout.Controls.Add(new Label { Text = products.Count == 0 ? "Thêm hàng hóa để theo dõi tình trạng tồn kho." : $"Tổng cộng {products.Count} mặt hàng trong danh mục.", Font = FontOf(8), ForeColor = Color.FromArgb(143, 143, 151), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft }, 0, 4);
             panel.Controls.Add(layout);
             return panel;
         }
@@ -392,7 +1011,7 @@ namespace QuanLyCuaHangTapHoa
 
         private Panel CreateAlertRow(string title, string description, string icon, Color tint, Color accent, string page)
         {
-            Panel row = new Panel { Dock = DockStyle.Fill, BackColor = tint, Margin = new Padding(0, 2, 0, 4), Padding = new Padding(8, 4, 6, 4) };
+            Panel row = new Panel { Dock = DockStyle.Fill, BackColor = tint, Margin = new Padding(0, 1, 0, 2), Padding = new Padding(8, 1, 6, 1) };
             TableLayoutPanel rowLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = tint };
             rowLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
             rowLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -400,10 +1019,10 @@ namespace QuanLyCuaHangTapHoa
             rowLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             rowLayout.Controls.Add(new Label { Text = icon, Font = FontOf(12, FontStyle.Bold), ForeColor = accent, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter }, 0, 0);
             TableLayoutPanel descriptionLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = tint };
-            descriptionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-            descriptionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            descriptionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            descriptionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             descriptionLayout.Controls.Add(new Label { Text = title, Font = FontOf(8.5f, FontStyle.Bold), ForeColor = Color.FromArgb(55, 51, 60), Dock = DockStyle.Fill, TextAlign = ContentAlignment.BottomLeft, AutoEllipsis = true }, 0, 0);
-            descriptionLayout.Controls.Add(new Label { Text = description, Font = FontOf(7.5f), ForeColor = Color.FromArgb(111, 109, 116), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true }, 0, 1);
+            descriptionLayout.Controls.Add(new Label { Text = description, Font = FontOf(7.5f), ForeColor = Color.FromArgb(111, 109, 116), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true }, 0, 1);
             rowLayout.Controls.Add(descriptionLayout, 1, 0);
             Button open = new Button { Text = "Mở", Font = FontOf(8, FontStyle.Bold), ForeColor = navy, FlatStyle = FlatStyle.Flat, Dock = DockStyle.Fill, Cursor = Cursors.Hand, Margin = new Padding(2) };
             open.FlatAppearance.BorderSize = 0;
@@ -413,20 +1032,27 @@ namespace QuanLyCuaHangTapHoa
             return row;
         }
 
-        private Panel CreateHealthRow(string title, Color accent)
+        private Panel CreateHealthRow(string title, Color accent, int count, int total)
         {
             Panel row = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 0, 1) };
             row.Controls.Add(new Label { Text = "●  " + title, Font = FontOf(8), ForeColor = Color.FromArgb(70, 67, 75), Location = new Point(0, 3), AutoSize = true });
-            Label value = new Label { Text = "—", Font = FontOf(8, FontStyle.Bold), ForeColor = accent, AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, Location = new Point(row.Width - 24, 3) };
+            int percentage = total == 0 ? 0 : (int)Math.Round(count * 100d / total);
+            Label value = new Label { Text = $"{count} ({percentage}%)", Font = FontOf(8, FontStyle.Bold), ForeColor = accent, AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, Location = new Point(row.Width - 24, 3) };
             row.Controls.Add(value);
             Panel track = new Panel { BackColor = Color.FromArgb(235, 234, 237), Location = new Point(0, 25), Size = new Size(100, 6), Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top };
+            Panel fill = new Panel { BackColor = accent, Dock = DockStyle.Left, Width = percentage };
+            track.Controls.Add(fill);
             row.Controls.Add(track);
-            row.Resize += (_, _) => track.Width = Math.Max(0, row.ClientSize.Width);
+            row.Resize += (_, _) =>
+            {
+                track.Width = Math.Max(0, row.ClientSize.Width);
+                fill.Width = (int)(track.Width * percentage / 100d);
+            };
             row.Resize += (_, _) => value.Left = Math.Max(0, row.ClientSize.Width - value.Width);
             return row;
         }
 
-        private RoundedPanel CreateDataSection(string title, string link, string[] columns, string emptyTitle, string emptyDescription)
+        private RoundedPanel CreateDataSection(string title, string link, string[] columns, string emptyTitle, string emptyDescription, IEnumerable<string[]>? rows = null, string? targetPage = null)
         {
             RoundedPanel panel = new RoundedPanel
             {
@@ -460,34 +1086,45 @@ namespace QuanLyCuaHangTapHoa
                 AutoSize = true,
                 TextAlign = ContentAlignment.MiddleLeft
             });
-            sectionHeader.Controls.Add(new Label
+            Label openLink = new()
             {
                 Text = link,
                 Font = FontOf(8.5f, FontStyle.Bold),
                 ForeColor = primary,
                 Dock = DockStyle.Right,
                 AutoSize = true,
-                TextAlign = ContentAlignment.MiddleRight
-            });
+                TextAlign = ContentAlignment.MiddleRight,
+                Cursor = targetPage is null ? Cursors.Default : Cursors.Hand
+            };
+            if (targetPage is not null)
+                openLink.Click += (_, _) => ShowPage(targetPage);
+            sectionHeader.Controls.Add(openLink);
             layout.Controls.Add(sectionHeader, 0, 0);
 
             TableLayoutPanel tableArea = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 2,
+                RowCount = 1,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty,
                 BackColor = Color.White
             };
             tableArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            tableArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             tableArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             DataGridView grid = CreateGrid(columns);
             grid.Dock = DockStyle.Fill;
+            string[][] dataRows = rows?.ToArray() ?? [];
+            foreach (string[] row in dataRows)
+                grid.Rows.Add(row.Cast<object>().ToArray());
+            grid.ColumnHeadersVisible = dataRows.Length > 0;
+            Label emptyState = CreateGridEmptyState(emptyTitle, emptyDescription);
             tableArea.Controls.Add(grid, 0, 0);
-            tableArea.Controls.Add(CreateGridEmptyState(emptyTitle, emptyDescription), 0, 1);
+            tableArea.Controls.Add(emptyState);
+            emptyState.Visible = dataRows.Length == 0;
+            if (dataRows.Length == 0)
+                emptyState.BringToFront();
             layout.Controls.Add(tableArea, 0, 1);
             panel.Controls.Add(layout);
             return panel;
